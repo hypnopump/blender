@@ -6227,9 +6227,14 @@ static PyObject *foreach_getset(BPy_PropertyRNA *self, PyObject *args, int set)
         PyErr_Clear();
       }
       else {
-        /* Check if the buffer matches. */
-
-        buffer_is_compat = foreach_compat_buffer(raw_type, attr_signed, buf.format);
+        /* PROP_UNSIGNED constrains the value range, but PROP_RAW_INT still stores a C int.
+         * Accept native signed int destinations too, avoiding a Python integer per index. */
+        const bool native_int_buffer = raw_type == PROP_RAW_INT && buf.ndim == 1 && buf.format &&
+                                       STREQ(buf.format, "i") && buf.itemsize == sizeof(int) &&
+                                       buf.len == Py_ssize_t(tot) * buf.itemsize &&
+                                       reinterpret_cast<uintptr_t>(buf.buf) % alignof(int) == 0;
+        buffer_is_compat = native_int_buffer ||
+                           foreach_compat_buffer(raw_type, attr_signed, buf.format);
 
         if (buffer_is_compat) {
           ok = RNA_property_collection_raw_get(

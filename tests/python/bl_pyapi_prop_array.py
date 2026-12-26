@@ -797,6 +797,53 @@ class TestPropArrayDynamicArg(unittest.TestCase):
         self.assertEqual(tuple([1.0] * self.dims), tuple([vg.weight(i) for i in range(self.dims)]))
 
 
+class TestMeshForeachGet(unittest.TestCase):
+    def setUp(self):
+        self.mesh = bpy.data.meshes.new("")
+        self.addCleanup(bpy.data.meshes.remove, self.mesh)
+        # Shared vertices and a concave n-gon make corner and vertex indices differ.
+        self.mesh.from_pydata(
+            [(0, 0, 0), (3, 0, 0), (3, 3, 0), (2, 1, 0), (0, 3, 0),
+             (0, 0, 1), (3, 0, 1), (0, 3, 1)],
+            [], [(0, 1, 2, 3, 4), (5, 6, 1, 0), (7, 5, 0)],
+        )
+
+    def test_indices(self):
+        me = self.mesh
+        for items, prop in (
+                (me.edges, "vertices"),
+                (me.loops, "vertex_index"),
+                (me.loops, "edge_index"),
+                (me.loop_triangles, "vertices"),
+                (me.loop_triangles, "polygon_index"),
+                (me.loop_triangles, "loops"),
+                (me.polygons, "vertices"),
+        ):
+            values = [getattr(item, prop) for item in items]
+            if not isinstance(values[0], int):
+                values = [i for indices in values for i in indices]
+            for fmt in ('i', 'I'):
+                with self.subTest(collection=str(items), prop=prop, fmt=fmt):
+                    result = array.array(fmt, [0]) * len(values)
+                    items.foreach_get(prop, memoryview(result))
+                    self.assertEqual(list(result), values)
+
+    def test_index_buffers(self):
+        tris = self.mesh.loop_triangles
+        expected = [v for tri in tris for v in tri.vertices]
+        # Non-contiguous and wider destinations still use sequence conversion.
+        for dtype in (np.int32, np.int64):
+            data = np.full(2 * len(expected), -1, dtype=dtype)
+            tris.foreach_get("vertices", data[::2])
+            self.assertEqual(data[::2].tolist(), expected)
+            self.assertTrue(np.all(data[1::2] == -1))
+
+        values = array.array('i', [-1]) * len(expected)
+        with self.assertRaises(TypeError):
+            tris.foreach_get("vertices", memoryview(values).toreadonly())
+        self.assertEqual(list(values), [-1] * len(expected))
+
+
 class TestPropArrayInvalidForeachGetSet(unittest.TestCase):
     """
     Test proper detection of invalid usages of foreach_get/foreach_set.
